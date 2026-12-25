@@ -21,7 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      TLE_URL: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle"
+      # JSON (OMM), e nao TLE: numeros de catalogo 100000+ nao existem em TLE
+      TLE_URL: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=json"
       # So falha o workflow se o ultimo download bom tiver mais que isso
       MAX_AGE_HOURS: "24"
     steps:
@@ -47,19 +48,19 @@ jobs:
           # (curl --retry so repete erros transitorios: 408, 429, 5xx).
           HTTP_CODE=$(curl -sS --retry 2 --retry-delay 10 --max-time 90 \
             -A "starlink-commander (rmayormartins.github.io)" \
-            -o tmp/starlink.tle -w "%{http_code}" "$TLE_URL") || true
+            -o tmp/starlink.json -w "%{http_code}" "$TLE_URL") || true
           HTTP_CODE=${HTTP_CODE:-000}
           echo "CelesTrak HTTP $HTTP_CODE"
 
-          if [[ "$HTTP_CODE" == "200" ]] && [[ -s tmp/starlink.tle ]] && grep -q "^1 " tmp/starlink.tle; then
-            echo "TLEs recebidos: $(grep -c '^1 ' tmp/starlink.tle) satelites"
+          if [[ "$HTTP_CODE" == "200" ]] && [[ -s tmp/starlink.json ]] && node -e 'const d = JSON.parse(require("fs").readFileSync("tmp/starlink.json", "utf8")); process.exit(Array.isArray(d) && d.length > 1000 ? 0 : 1)' 2>/dev/null; then
+            echo "Recebidos: $(node -p 'JSON.parse(require("fs").readFileSync("tmp/starlink.json", "utf8")).length') satelites"
             echo "updated=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # Download falhou: mantem os dados atuais do site
           echo "updated=false" >> "$GITHUB_OUTPUT"
-          MSG=$(head -c 300 tmp/starlink.tle 2>/dev/null | tr -d '\r' | tr '\n' ' ') || true
+          MSG=$(head -c 300 tmp/starlink.json 2>/dev/null | tr -d '\r' | tr '\n' ' ') || true
           echo "Resposta do CelesTrak: ${MSG:-<vazia>}"
 
           AGE_H=$(node -p "Math.floor((Date.now() - Date.parse(require('./docs/data/meta.json').updatedAt)) / 3600000)" 2>/dev/null) || true
@@ -78,7 +79,7 @@ jobs:
 
       - name: Build starlink_tle.json
         if: steps.fetch.outputs.updated == 'true'
-        run: node scripts/build_starlink_json.js tmp/starlink.tle docs/data/starlink_tle.json docs/data/meta.json
+        run: node scripts/build_starlink_json.js tmp/starlink.json docs/data/starlink_tle.json docs/data/meta.json
 
       - name: Commit & Push
         if: steps.fetch.outputs.updated == 'true'
